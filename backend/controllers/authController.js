@@ -1,5 +1,6 @@
 import User from "../models/User.js";
 import { generateToken } from "../utils/generateToken.js";
+import admin from "../config/firebase.js";
 
 // @desc    Register a new user
 // @route   POST /api/auth/register
@@ -87,5 +88,57 @@ export const updateProfile = async (req, res) => {
     res.json({ user: user.toSafeObject() });
   } catch (err) {
     res.status(500).json({ message: err.message || "Failed to update profile" });
+  }
+};
+
+
+// @desc    Authenticate via Firebase ID token (email/password or Google)
+// @route   POST /api/auth/firebase
+export const firebaseAuth = async (req, res) => {
+  try {
+    const { idToken, name, email, avatar } = req.body;
+
+    if (!idToken) {
+      return res.status(400).json({ message: "Firebase ID token is required" });
+    }
+
+    // Verify the Firebase ID token
+    const decodedToken = await admin.auth().verifyIdToken(idToken);
+    const firebaseUid = decodedToken.uid;
+    const firebaseEmail = decodedToken.email || email;
+
+    if (!firebaseEmail) {
+      return res.status(400).json({ message: "Email is required" });
+    }
+
+    // Check if user already exists by email
+    let user = await User.findOne({ email: firebaseEmail.toLowerCase() });
+
+    if (user) {
+      // Update Firebase UID if not set yet
+      if (!user.firebaseUid) {
+        user.firebaseUid = firebaseUid;
+        await user.save();
+      }
+    } else {
+      // Create new user — no password needed for Firebase-authenticated users
+      user = await User.create({
+        name: name || decodedToken.name || firebaseEmail.split("@")[0],
+        email: firebaseEmail.toLowerCase(),
+        password: `firebase_${firebaseUid}_${Date.now()}`, // placeholder, never used for login
+        avatar: avatar || decodedToken.picture || "",
+        firebaseUid,
+      });
+    }
+
+    res.json({
+      token: generateToken(user._id),
+      user: user.toSafeObject(),
+    });
+  } catch (err) {
+    console.error("Firebase auth error:", err);
+    res.status(401).json({
+      message: err.message || "Firebase authentication failed",
+    });
   }
 };

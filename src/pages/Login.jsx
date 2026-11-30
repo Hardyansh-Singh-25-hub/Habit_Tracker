@@ -1,11 +1,27 @@
 import { useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { Sparkles, Sun, Moon, ArrowRight, UserCheck } from "lucide-react";
+import { Sparkles, Sun, Moon, UserCheck } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useTheme } from "../context/ThemeContext.jsx";
+import { loadDemoData } from "../api/axios.js";
+
+// Firebase error code → user-friendly message
+const firebaseErrorMessage = (code) => {
+  const map = {
+    "auth/invalid-email": "Invalid email address.",
+    "auth/user-disabled": "This account has been disabled.",
+    "auth/user-not-found": "No account found with this email.",
+    "auth/wrong-password": "Incorrect password.",
+    "auth/invalid-credential": "Invalid email or password.",
+    "auth/too-many-requests": "Too many attempts. Please try again later.",
+    "auth/popup-closed-by-user": "Sign-in popup was closed.",
+    "auth/network-request-failed": "Network error. Check your connection.",
+  };
+  return map[code] || "Login failed. Please try again.";
+};
 
 export default function Login() {
-  const { user, login } = useAuth();
+  const { user, login, loginWithGoogle } = useAuth();
   const { theme, toggle } = useTheme();
   const loc = useLocation();
   const navigate = useNavigate();
@@ -24,7 +40,22 @@ export default function Login() {
       await login(email, password);
       navigate(loc.state?.from || "/dashboard", { replace: true });
     } catch (e) {
-      setErr(e.response?.data?.message || "Login failed");
+      setErr(firebaseErrorMessage(e.code) || e.message || "Login failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setErr("");
+    setLoading(true);
+    try {
+      await loginWithGoogle();
+      navigate(loc.state?.from || "/dashboard", { replace: true });
+    } catch (e) {
+      if (e.code !== "auth/popup-closed-by-user") {
+        setErr(firebaseErrorMessage(e.code) || "Google sign-in failed");
+      }
     } finally {
       setLoading(false);
     }
@@ -34,6 +65,7 @@ export default function Login() {
     setErr("");
     setLoading(true);
     try {
+      loadDemoData(); // Load demo habits & logs before logging in
       await login("alex@example.com", "demo123");
       navigate("/dashboard", { replace: true });
     } catch (e) {
@@ -70,7 +102,32 @@ export default function Login() {
             Log in to continue building your streaks.
           </p>
 
-          <form onSubmit={submit} className="mt-6 space-y-4">
+          {/* Google Sign-In Button */}
+          <button
+            type="button"
+            onClick={handleGoogleLogin}
+            disabled={loading}
+            className="mt-6 w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] transition font-medium text-sm"
+          >
+            <svg width="18" height="18" viewBox="0 0 48 48">
+              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+              <path fill="#FBBC05" d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.1 24.1 0 0 0 0 21.56l7.98-6.19z"/>
+              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+            </svg>
+            Continue with Google
+          </button>
+
+          <div className="relative my-5">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t divider"></div>
+            </div>
+            <div className="relative flex justify-center text-xs uppercase">
+              <span className="bg-[var(--surface-strong)] px-2 text-faint">Or continue with email</span>
+            </div>
+          </div>
+
+          <form onSubmit={submit} className="space-y-4">
             <div>
               <label className="label">Email address</label>
               <input
