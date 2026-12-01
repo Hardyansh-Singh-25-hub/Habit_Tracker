@@ -75,24 +75,68 @@ const setStored = (key, val) => {
 
 // Initialize default data if not present in localStorage
 export const initializeStorage = () => {
-  if (!localStorage.getItem(STORAGE_KEYS.USER)) {
-    setStored(STORAGE_KEYS.USER, mockUser);
-  }
+  // No longer auto-populates mock data — new users start clean.
+  // Mock data is only loaded when the demo user logs in (see loadDemoData).
   if (!localStorage.getItem(STORAGE_KEYS.HABITS)) {
-    setStored(STORAGE_KEYS.HABITS, mockHabits);
+    setStored(STORAGE_KEYS.HABITS, []);
   }
   if (!localStorage.getItem(STORAGE_KEYS.LOGS)) {
-    setStored(STORAGE_KEYS.LOGS, mockLogs);
+    setStored(STORAGE_KEYS.LOGS, []);
   }
+};
+
+// Load demo seed data for the demo user
+export const loadDemoData = () => {
+  setStored(STORAGE_KEYS.USER, mockUser);
+  setStored(STORAGE_KEYS.HABITS, mockHabits);
+  setStored(STORAGE_KEYS.LOGS, mockLogs);
+};
+
+// ─── Per-User Data Persistence ────────────────────────────────────────────────
+// Saves the current user's habits & logs under their email so data survives logout.
+const userKey = (email, suffix) =>
+  `habit_tracker_${suffix}_${email.toLowerCase()}`;
+
+export const saveUserData = (email) => {
+  if (!email) return;
+  const habits = getStored(STORAGE_KEYS.HABITS, []);
+  const logs = getStored(STORAGE_KEYS.LOGS, []);
+  setStored(userKey(email, "habits"), habits);
+  setStored(userKey(email, "logs"), logs);
+};
+
+export const restoreUserData = (email) => {
+  if (!email) return false;
+  const key = userKey(email, "habits");
+  if (!localStorage.getItem(key)) return false; // no saved data for this user
+  setStored(STORAGE_KEYS.HABITS, getStored(userKey(email, "habits"), []));
+  setStored(STORAGE_KEYS.LOGS, getStored(userKey(email, "logs"), []));
+  return true;
+};
+
+// Clear active session data (does NOT delete per-user saved data)
+export const clearUserData = () => {
+  setStored(STORAGE_KEYS.HABITS, []);
+  setStored(STORAGE_KEYS.LOGS, []);
+};
+
+// Save current data, then clear active session
+export const saveAndClearUserData = () => {
+  const currentUser = getStored(STORAGE_KEYS.USER, null);
+  if (currentUser?.email) {
+    saveUserData(currentUser.email);
+  }
+  localStorage.removeItem(STORAGE_KEYS.USER);
+  clearUserData();
 };
 
 // Run initialization once on script load
 initializeStorage();
 
 export const getState = () => ({
-  user: getStored(STORAGE_KEYS.USER, mockUser),
-  habits: getStored(STORAGE_KEYS.HABITS, mockHabits),
-  logs: getStored(STORAGE_KEYS.LOGS, mockLogs),
+  user: getStored(STORAGE_KEYS.USER, null),
+  habits: getStored(STORAGE_KEYS.HABITS, []),
+  logs: getStored(STORAGE_KEYS.LOGS, []),
 });
 
 // Helper to reset to demo seed data
@@ -428,28 +472,81 @@ const route = async (method, url, data, params) => {
 
   if (method === "POST" && url === "/auth/login") {
     const email = data?.email?.trim().toLowerCase();
-    const existing = state.user?.email?.toLowerCase() === email ? state.user : null;
+    const isDemoUser = email === "alex@example.com";
+    const previousEmail = state.user?.email?.toLowerCase();
+    if (previousEmail && previousEmail !== email) {
+      saveUserData(previousEmail);
+    }
+
+    const existing = previousEmail === email ? state.user : null;
     const user = existing || {
-      _id: `u_${Date.now()}`,
-      name: email ? email.split("@")[0] : "Alex Rivera",
-      email: email || "alex@example.com",
-      avatar: (email ? email.charAt(0) : "A").toUpperCase(),
+      _id: isDemoUser ? "u_alex" : `u_${Date.now()}`,
+      name: isDemoUser ? "Alex Rivera" : (email ? email.split("@")[0] : "User"),
+      email: email || "user@example.com",
+      avatar: (email ? email.charAt(0) : "U").toUpperCase(),
       morningMotivation: true,
     };
     setStored(STORAGE_KEYS.USER, user);
+
+    if (!existing) {
+      const restored = restoreUserData(email);
+      if (!restored) {
+        if (isDemoUser) {
+          loadDemoData();
+          saveUserData(email);
+        } else {
+          clearUserData();
+        }
+      }
+    }
+
     return { user, token: "local-session-token" };
   }
 
   if (method === "POST" && url === "/auth/register") {
+    const previousEmail = state.user?.email?.toLowerCase();
+    const newEmail = data.email?.trim().toLowerCase();
+    if (previousEmail && previousEmail !== newEmail) {
+      saveUserData(previousEmail);
+    }
+
     const newUser = {
       _id: `u_${Date.now()}`,
-      name: data.name || "Alex Rivera",
-      email: data.email || "alex@example.com",
-      avatar: (data.name?.charAt(0) || "A").toUpperCase(),
+      name: data.name || "User",
+      email: newEmail || "user@example.com",
+      avatar: (data.name?.charAt(0) || "U").toUpperCase(),
       morningMotivation: true,
     };
     setStored(STORAGE_KEYS.USER, newUser);
+    if (!restoreUserData(newUser.email)) {
+      clearUserData();
+    }
     return { user: newUser, token: "local-session-token" };
+  }
+
+  if (method === "POST" && url === "/auth/firebase") {
+    const previousEmail = state.user?.email?.toLowerCase();
+    const newEmail = data.email?.trim().toLowerCase();
+    if (previousEmail && previousEmail !== newEmail) {
+      saveUserData(previousEmail);
+    }
+
+    const fbUser = {
+      _id: `u_${Date.now()}`,
+      name: data.name || data.email?.split("@")[0] || "User",
+      email: newEmail || "user@example.com",
+      avatar: data.avatar || (data.name?.charAt(0) || "U").toUpperCase(),
+      morningMotivation: true,
+    };
+    setStored(STORAGE_KEYS.USER, fbUser);
+
+    if (!previousEmail || previousEmail !== newEmail) {
+      if (!restoreUserData(newEmail)) {
+        clearUserData();
+      }
+    }
+
+    return { user: fbUser, token: "local-session-token" };
   }
 
   if (method === "PUT" && url === "/auth/profile") {
@@ -494,6 +591,7 @@ const route = async (method, url, data, params) => {
     };
     const updatedHabits = [...state.habits, newHabit];
     setStored(STORAGE_KEYS.HABITS, updatedHabits);
+    saveUserData(state.user?.email);
     return newHabit;
   }
 
@@ -508,6 +606,7 @@ const route = async (method, url, data, params) => {
       return h;
     });
     setStored(STORAGE_KEYS.HABITS, updatedHabits);
+    saveUserData(state.user?.email);
     return toggled;
   }
 
@@ -522,6 +621,7 @@ const route = async (method, url, data, params) => {
       return h;
     });
     setStored(STORAGE_KEYS.HABITS, updatedHabits);
+    saveUserData(state.user?.email);
     return modified;
   }
 
@@ -531,6 +631,7 @@ const route = async (method, url, data, params) => {
     const updatedLogs = state.logs.filter((l) => l.habitId !== id);
     setStored(STORAGE_KEYS.HABITS, updatedHabits);
     setStored(STORAGE_KEYS.LOGS, updatedLogs);
+    saveUserData(state.user?.email);
     return { message: "Deleted successfully" };
   }
 
@@ -551,6 +652,7 @@ const route = async (method, url, data, params) => {
     };
     const updatedLogs = [...state.logs, newLog];
     setStored(STORAGE_KEYS.LOGS, updatedLogs);
+    saveUserData(state.user?.email);
     return newLog;
   }
 
@@ -561,6 +663,7 @@ const route = async (method, url, data, params) => {
       (l) => !(String(l.habitId) === habitId && l.completedDate === completedDate)
     );
     setStored(STORAGE_KEYS.LOGS, updatedLogs);
+    saveUserData(state.user?.email);
     return { message: "Unmarked successfully" };
   }
 

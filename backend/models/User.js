@@ -32,6 +32,11 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    firebaseUid: {
+      type: String,
+      default: "",
+      sparse: true,
+    },
   },
   { timestamps: true }
 );
